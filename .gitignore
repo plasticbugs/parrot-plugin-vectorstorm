@@ -5,3 +5,6 @@ __pycache__/
 .claude/settings.local.json
 CLAUDE.local.md
 test/user/
+
+# scores the game saves when it runs from src/ (sim/lua.sh src --run)
+*.SAV

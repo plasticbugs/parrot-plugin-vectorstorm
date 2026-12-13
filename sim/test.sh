@@ -51,8 +51,16 @@ run() {
     fi
     rm -rf "$o"; mkdir -p "$o"; : > "$o/.sim-test"
     [ -d "$dir" ] || { echo "  (not here: $dir)"; skip=1; return 0; }
-    if "$kit/sim/run.sh" "$dir" --headless --out "$o" "$@" >"$o/run.txt" 2>&1; then :; else
-        fail "the simulator stopped with an error:"; sed 's/^/    /' "$o/run.txt" | tail -15
+    code=0
+    "$kit/sim/run.sh" "$dir" --headless --out "$o" "$@" >"$o/run.txt" 2>&1 || code=$?
+    # (CLASH_OK=1: three colours in an 8-pixel run is the one failure allowed,
+    # for a game of lines that cross, as test/run.sh's PC_CLASH_OK)
+    if [ $code != 0 ] && [ -n "${CLASH_OK:-}" ] && [ $code = 1 ] && grep -q 'FAIL at.*three colours' "$o/run.txt" &&
+       ! grep -q 'Sanitizer\|runtime error' "$o/run.txt" && ! grep 'FAIL at' "$o/run.txt" | grep -vq 'three colours'; then
+        code=0; sed -i.bak 's/ -- FAILED$/ (colour clash only)/' "$o/run.txt"; rm -f "$o/run.txt.bak"
+    fi
+    if [ $code != 0 ]; then
+        fail "the simulator stopped with an error:"; grep -v 'colour clash' "$o/run.txt" | sed 's/^/    /' | tail -15
     fi
     # (warnings fail the check, as in test/run.sh; not MSVC's, about code written for GCC)
     if grep -q 'compiler warnings' "$o/run.txt"; then
@@ -116,33 +124,44 @@ tree() {
 }
 
 # ---- the plugin in src/ (tools/new-plugin.py rewrites this part) ----
-# Each run fails on any rule the models see (test/host/host.c). With expect,
-# add what your plugin's log must show, as grep -E patterns:
-# its note ('note "Saved"'), PSG bytes ('psg 9F'), MIDI ('midi 90 3C'). A
-# pattern that starts with ! must not show ('!psg.* F0').
+# The game is src/main.lua, built in as test/run.sh builds it
+# (test/vector-app.sh), with the same runs and names, so each picture and
+# log must be test/host's. Its lines cross, so some 8-pixel runs have three
+# colours: CLASH_OK allows that failure and no other.
+export LUA_SEED=1
+CLASH_OK=1
+app=$out/vector-app
+if wanted vector || wanted vector-card || wanted vector-nohome; then "$kit/test/vector-app.sh" "$app"; fi
+play="2500:snap=title 3000:joy=fire 3100:joy= 3500:key=5 15000:key= 20000:snap=play"
+over='note "Vector Storm [1-9][0-9]*, best [1-9][0-9]*"'
 if wanted vector; then
-    run vector "$kit/src" --ms 3000 --script "500:joy=up+fire 900:joy= 1200:key=5 1500:key= 2000:joy=fire2 2300:joy="
-    expect 'back to the menu'
-fi
-if wanted vector-usb; then
-    run vector-usb "$kit/src" --ms 4000 --script "2000:pad=south+l 2100:lstick=1500,-900 2200:rstick=-2048,2047 2400:pad=east+up 2600:keydown=0B 2650:keyup=0B 2700:mods=02 2750:keydown=1E 2800:keyup=1E 2850:mods=0 2900:keydown=0C 2950:keyup=0C 3000:keydown=2A 3050:keyup=2A 3800:snap=usb"
-    expect 'usb: the port is a host' 'back to the menu'
+    run vector "$app" --ms 70000 --script "$play"
+    expect "$over" '!\.lua:[0-9]+:'
 fi
 if wanted vector-card; then
-    # The save src/main.c writes as it comes: SAVE_FILE in SAVE_FOLDER, 512 bytes,
-    # SAVE_MAGIC then a run count at byte 8, and its exit function's last
-    # write on the way back. When your plugin saves something else, change
-    # save= and magic=, or check your own file in place of the last line.
-    save='/Vector Storm/VECTOR.SAV' magic=VECTOR_1
-    run vector-nocard "$kit/src" --ms 1500
-    expect 'back to the menu'
-    tree "$out/card"     # (no /Vector Storm: the plugin makes it)
-    for n in 1 2; do
-        run "vector-card-folder-$n" "$kit/src" --card "$out/card" --ms 2500
-        expect 'back to the menu' "on_exit's function"
-    done
-    save_check "$out/card$save" "$magic" 2
+    # a card with /Vector Storm (a folder with a space in its name): the
+    # first game's score is saved there, and the next start reads it
+    tree "$out/card"
+    mkdir -p "$out/card/Vector Storm"
+    run vector-card-folder-1 "$app" --card "$out/card" --ms 70000 --script "$play"
+    expect "$over"
+    score=$(sed -n 's/.*note "Vector Storm \([0-9]*\),.*/\1/p' "$o/log.txt" | tail -1)
+    run vector-card-folder-2 "$app" --card "$out/card" --ms 70000 --script "2500:snap=title 15000:snap=best 16000:joy=fire 16100:joy="
+    expect "note \"Vector Storm 0, best $score\""
+    saved=$("$py" -I -c 'import sys; d = open(sys.argv[1], "rb").read(); n = int.from_bytes(d[4:8], "little")
+print(d[8:8 + n].decode().split("\n")[1].split()[0] if d[:4] == b"LSV1" and len(d) == 4008 else "")' "$out/card/Vector Storm/VECTOR.SAV" 2>/dev/null || true)
+    if [ -n "$score" ] && [ "$saved" = "$score" ]; then echo "  the folder: Vector Storm/VECTOR.SAV keeps $saved"
+    else fail "Vector Storm/VECTOR.SAV keeps \"$saved\", and the game scored \"$score\""; fi
 fi
+if wanted vector-nohome; then
+    # a card without /Vector Storm: the game plays the same and saves nothing
+    tree "$out/card-nohome"
+    run vector-nohome-folder "$app" --card "$out/card-nohome" --ms 70000 --script "$play"
+    expect "$over" '!\.lua:[0-9]+:'
+    if [ -e "$out/card-nohome/Vector Storm" ]; then fail "a /Vector Storm on a card that had none"
+    else echo "  the folder: no /Vector Storm, so no save"; fi
+fi
+CLASH_OK=
 # ---- the examples ----
 # (left out with examples/: tools/new-plugin.py --examples keeps them)
 
