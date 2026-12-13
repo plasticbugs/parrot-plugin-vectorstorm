@@ -5,7 +5,7 @@
 # Its CMakeLists.txt is a copy of ours, for the features and the HOME
 # (test/host/plugin.cmake reads them).
 set -e
-kit=$(cd "$(dirname "$0")/.." && pwd)
+kit=$(cd "$(dirname "$0")/.." && { pwd -W 2>/dev/null || pwd; })   # (on Windows, a path its Python and compiler can read, as sim/test.sh does)
 dir=$1
 [ -n "$dir" ] || { echo "usage: test/vector-app.sh DIR" >&2; exit 2; }
 rm -rf "$dir"
