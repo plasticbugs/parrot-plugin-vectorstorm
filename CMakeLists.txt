@@ -30,6 +30,6 @@ parrotcart_lua(vector_storm MAIN src/main.lua HOME "/Vector Storm")
 
 # The plugin (docs/plugin-rules.md): the ID is ours for good; the version
 # is the release's tag without its v.
-cvcart_plugin(vector_storm ID parrotcart.vectorstorm NAME "Vector Storm" VERSION 0.1.0 BY "Parrot Cart"
+cvcart_plugin(vector_storm ID parrotcart.vectorstorm NAME "Vector Storm" VERSION 0.1.1 BY "Parrot Cart"
               HOME "/Vector Storm" ICON src/icon.txt README CART-README.md FILE VECTOR.CVP)
 set_property(TARGET vector_storm APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/icon.txt)
